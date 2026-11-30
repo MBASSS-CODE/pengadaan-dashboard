@@ -37,7 +37,11 @@ export default defineNuxtConfig({
     apiDataJenis: process.env.API_DATA_JENIS || '1',
     jwtSecret: process.env.JWT_SECRET,
     public: {
-      namaInstansi: process.env.NUXT_PUBLIC_NAMA_INSTANSI || 'Kementerian Pendayagunaan Aparatur Negara dan Reformasi Birokrasi'
+      namaInstansi: process.env.NUXT_PUBLIC_NAMA_INSTANSI || 'Kementerian Pendayagunaan Aparatur Negara dan Reformasi Birokrasi',
+      maintenanceMode: process.env.NUXT_PUBLIC_MAINTENANCE_MODE === 'true',
+      maintenanceTitle: process.env.NUXT_PUBLIC_MAINTENANCE_TITLE || 'Sistem Sedang Dalam Pemeliharaan',
+      maintenanceMessage: process.env.NUXT_PUBLIC_MAINTENANCE_MESSAGE || 'Kami sedang melakukan pembaruan dan peningkatan kualitas layanan Portal PBJ. Silakan kembali beberapa saat lagi.',
+      maintenanceEstimatedEnd: process.env.NUXT_PUBLIC_MAINTENANCE_ESTIMATED_END || '',
     }
   }
 })

@@ -148,7 +148,25 @@ npm run preview
 
 ---
 
-## 6. Troubleshooting
+## 6. Mengaktifkan / Menonaktifkan Mode Maintenance
+
+Aplikasi mendukung halaman maintenance (`/maintenance`) yang dikontrol sepenuhnya melalui environment variable tanpa perlu mengubah kode atau melakukan `npm run build` ulang:
+
+```env
+NUXT_PUBLIC_MAINTENANCE_MODE=true
+NUXT_PUBLIC_MAINTENANCE_TITLE="Sistem Sedang Dalam Pemeliharaan"
+NUXT_PUBLIC_MAINTENANCE_MESSAGE="Kami sedang melakukan pembaruan sistem. Silakan kembali beberapa saat lagi."
+NUXT_PUBLIC_MAINTENANCE_ESTIMATED_END="30 November 2026, 17:00 WIB"
+```
+
+- Saat `NUXT_PUBLIC_MAINTENANCE_MODE=true`:
+  - Seluruh akses halaman (`/`, `/login`, `/dashboard`, `/public-dashboard`, dll.) otomatis diarahkan ke `/maintenance` dengan status HTTP `503`.
+  - Seluruh endpoint `/api/**` diblokir dan mengembalikan `503 Service Unavailable`.
+- Untuk menonaktifkan kembali, ubah menjadi `NUXT_PUBLIC_MAINTENANCE_MODE=false` (atau hapus variabelnya) lalu **restart** server (`npm run dev` di lokal atau restart aplikasi Node.js di hPanel Hostinger).
+
+---
+
+## 7. Troubleshooting
 
 | Gejala / Error | Penyebab | Solusi |
 | :--- | :--- | :--- |
