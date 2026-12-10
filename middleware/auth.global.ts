@@ -15,10 +15,8 @@ export default defineNuxtRouteMiddleware((to, from) => {
   const userRole = useCookie('user_role');
   const mustChangePassword = useCookie('must_change_password');
 
-  const isPublicRoute = to.path === '/login' || to.path === '/' || to.path === '/public-dashboard';
-
-  // Jika belum login dan mencoba membuka halaman terproteksi, arahkan ke login
-  if (!isLoggedIn.value && !isPublicRoute) {
+  // Jika tidak ada token (indikator login) dan bukan di halaman login, root (landing), public-dashboard, atau maintenance, arahkan ke login
+  if (!isLoggedIn.value && to.path !== '/login' && to.path !== '/' && to.path !== '/public-dashboard' && to.path !== '/maintenance') {
     return navigateTo('/login');
   }
 
