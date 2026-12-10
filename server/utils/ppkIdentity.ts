@@ -1,6 +1,7 @@
 import { loadPpkMaster } from './ppkManager';
 import {
   extractLast3Digits,
+  isNumericNip,
   normalizeNameKey,
   normalizeText,
   type ResolvedPpkIdentity
@@ -45,11 +46,11 @@ export const resolvePpkIdentity = async (
 
   for (const entry of relatedEntries) {
     const nip = normalizeText(entry.nip_asli);
-    if (nip) {
+    if (nip && isNumericNip(nip)) {
       nipAsliSet.add(nip.toLowerCase());
-      const suffix = extractLast3Digits(nip);
-      if (suffix) nipSuffixes.add(suffix);
     }
+    const suffix = extractLast3Digits(nip) || extractLast3Digits(entry.nip_nama_masked);
+    if (suffix) nipSuffixes.add(suffix);
     const nk = normalizeNameKey(entry.nama_lengkap);
     if (nk) normalizedNames.add(nk);
     const masked = normalizeText(entry.nip_nama_masked).toLowerCase();

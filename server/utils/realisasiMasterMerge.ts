@@ -3,6 +3,7 @@ import path from 'path';
 import { getDataDir } from './dataDir';
 import { loadPpkMaster } from './ppkManager';
 import { loadPenyediaMaster } from './penyediaManager';
+import { buildPpkLookupIndex, resolvePpkMasterEntry } from './ppkMatcher';
 
 const normalizeText = (val?: any): string => {
   if (val === null || val === undefined) return '';
@@ -324,6 +325,7 @@ export const executeRealisasiMasterMerge = async (tahun: string, trigger: string
   for (const p of ppkMaster) {
     registerPpk(p.nip_nama_masked, p);
   }
+  const ppkIndex = buildPpkLookupIndex(ppkMaster);
 
   // Penyedia Master Lookup + fallback from enriched JSON files on disk
   const penyediaByKode = new Map<string, any>();
@@ -421,6 +423,7 @@ export const executeRealisasiMasterMerge = async (tahun: string, trigger: string
       (cleanRaw && (ppkMap.get(cleanRaw) || ppkMapLower.get(cleanRaw.toLowerCase()))) ||
       (combinedKey && (ppkMap.get(combinedKey) || ppkMapLower.get(combinedKey.toLowerCase()))) ||
       (cleanNip && ppkMap.get(cleanNip)) ||
+      resolvePpkMasterEntry(ppkIndex, { rawKey: cleanRaw, nip: cleanNip, nama: cleanNama }) ||
       (kdRup ? ppkByRupFallback.get(String(kdRup)) : null);
 
     if (p && p.nama_lengkap) {

@@ -144,6 +144,7 @@ const loadUsers = async () => {
         headers: useRequestHeaders(['cookie']) // Ensure cookies are passed if running in SSR
       }),
       $fetch('/api/admin/ppk-master', {
+        params: { include_all_active_db: '1' },
         headers: useRequestHeaders(['cookie'])
       }).catch(() => ({ data: [] }))
     ]);

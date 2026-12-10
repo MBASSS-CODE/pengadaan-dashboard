@@ -64,10 +64,17 @@ export const initDB = async () => {
         unit_kerja VARCHAR(255),
         telepon VARCHAR(50),
         email VARCHAR(255),
+        is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at DATETIME,
         updated_at DATETIME
       )
     `);
+
+    try {
+      await connection.query('ALTER TABLE ppk_master ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1');
+    } catch (e) {
+      // Ignore column already exists errors
+    }
 
     // Create penyedia_master table if it doesn't exist
     await connection.query(`
