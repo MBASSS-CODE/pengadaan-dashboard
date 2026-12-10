@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { loadPpkMaster } from './ppkManager';
 import { loadPenyediaMaster } from './penyediaManager';
+import { buildPpkLookupIndex, resolvePpkMasterEntry, type PpkLookupIndex } from './ppkMatcher';
 import {
   checkRekapPpkPrerequisitesRaw,
   runRekapPpkMerge,
@@ -18,6 +19,32 @@ let mergeHistoryCache: any[] | null = null;
 // Debounce state to prevent rapid re-merges during batch sync
 let mergeDebounceTimers: Record<string, ReturnType<typeof setTimeout> | null> = {};
 const MERGE_DEBOUNCE_MS = 5000;
+
+const applyPpkMasterEnrichment = (
+  enriched: Record<string, any>,
+  ppkIndex: PpkLookupIndex,
+  input: { rawKey?: string | null; nip?: string | null; nama?: string | null },
+  includeContact = false,
+  includeUnitKerja = false
+): boolean => {
+  const ppk = resolvePpkMasterEntry(ppkIndex, input);
+  if (ppk && ppk.nama_lengkap) {
+    enriched.ppk_nama_lengkap = ppk.nama_lengkap;
+    enriched.ppk_nip_asli = ppk.nip_asli;
+    enriched.ppk_jabatan = ppk.jabatan;
+    if (includeUnitKerja) {
+      enriched.ppk_unit_kerja = ppk.unit_kerja;
+    }
+    if (includeContact) {
+      enriched.ppk_email = ppk.email;
+      enriched.ppk_telepon = ppk.telepon;
+    }
+    enriched._ppk_completed = true;
+    return true;
+  }
+  enriched._ppk_completed = false;
+  return false;
+};
 
 // ─── File Paths ─────────────────────────────────────────────────────────────
 const dataDir = getDataDir();
@@ -254,10 +281,7 @@ export const executeMerge = async (tahun: string, trigger: string = 'manual'): P
     if (item.kd_rup) anggaranMap.set(String(item.kd_rup), item);
   }
 
-  const ppkMap = new Map<string, any>();
-  for (const item of ppkData) {
-    if (item.nip_nama_masked) ppkMap.set(item.nip_nama_masked, item);
-  }
+  const ppkIndex = buildPpkLookupIndex(ppkData);
 
   // 4. Merge each non-tender record
   const anomalies: string[] = [];
@@ -347,18 +371,9 @@ export const executeMerge = async (tahun: string, trigger: string = 'manual'): P
     }
 
     // ── Merge: PPK Master ──
-    const ppk = ppkMap.get(item.nip_nama_ppk);
-    if (ppk && ppk.nama_lengkap) {
-      enriched.ppk_nama_lengkap = ppk.nama_lengkap;
-      enriched.ppk_nip_asli = ppk.nip_asli;
-      enriched.ppk_jabatan = ppk.jabatan;
-      enriched.ppk_unit_kerja = ppk.unit_kerja;
-      enriched.ppk_telepon = ppk.telepon;
-      enriched.ppk_email = ppk.email;
-      enriched._ppk_completed = true;
+    if (applyPpkMasterEnrichment(enriched, ppkIndex, { rawKey: item.nip_nama_ppk }, true, true)) {
       ppkCompleted++;
     } else {
-      enriched._ppk_completed = false;
       ppkIncomplete++;
     }
 
@@ -537,11 +552,7 @@ export const executeRupPenyediaMerge = async (tahun: string, trigger: string = '
       if (item.kd_rup) swakelolaMap.set(String(item.kd_rup), item);
     }
 
-    const ppkMap = new Map<string, any>();
-    for (const item of ppkData) {
-      if (item.nip_nama_masked) ppkMap.set(item.nip_nama_masked, item);
-      // Fallback matching logic by NIP or Name if needed
-    }
+    const ppkIndex = buildPpkLookupIndex(ppkData);
 
     const epurchasingMap = new Map<string, any>();
     for (const item of epurchasingData) {
@@ -571,25 +582,7 @@ export const executeRupPenyediaMerge = async (tahun: string, trigger: string = '
       }
 
       // 2. Merge: PPK Master
-      // Construct nip_nama_masked similar to what we did before
-      const nip = item.nip_ppk || '';
-      const nama = item.nama_ppk || '';
-      let maskedKey = '';
-      if (nip && nama) {
-        maskedKey = `${nip} - ${nama}`;
-      } else {
-        maskedKey = nip || nama || '';
-      }
-
-      const ppk = ppkMap.get(maskedKey);
-      if (ppk) {
-        enriched.ppk_nama_lengkap = ppk.nama_lengkap;
-        enriched.ppk_nip_asli = ppk.nip_asli; // Note: using nip_asli instead of nip based on ppk_master.json structure
-        enriched.ppk_jabatan = ppk.jabatan;
-        enriched._ppk_completed = true;
-      } else {
-        enriched._ppk_completed = false;
-      }
+      applyPpkMasterEnrichment(enriched, ppkIndex, { nip: item.nip_ppk, nama: item.nama_ppk });
 
       // 3. Merge: Anggaran Penyedia
       const anggarans = anggaranByRup.get(kdRup);
@@ -753,10 +746,7 @@ export const executePencatatanNonTenderMerge = async (tahun: string, trigger: st
       if (item.kd_satker) satkerMap.set(String(item.kd_satker), item);
     }
 
-    const ppkMap = new Map<string, any>();
-    for (const item of ppkData) {
-      if (item.nip_nama_masked) ppkMap.set(item.nip_nama_masked, item);
-    }
+    const ppkIndex = buildPpkLookupIndex(ppkData);
 
     const penyediaByNpwp = new Map<string, any>();
     for (const item of penyediaData) {
@@ -822,26 +812,7 @@ export const executePencatatanNonTenderMerge = async (tahun: string, trigger: st
       }
 
       // 4. Merge: PPK Master
-      const nip = item.nip_ppk || '';
-      const nama = item.nama_ppk || '';
-      let maskedKey = '';
-      if (nip && nama) {
-        maskedKey = `${nip} - ${nama}`;
-      } else {
-        maskedKey = nip || nama || '';
-      }
-
-      const ppk = ppkMap.get(maskedKey);
-      if (ppk) {
-        enriched.ppk_nama_lengkap = ppk.nama_lengkap;
-        enriched.ppk_nip_asli = ppk.nip_asli;
-        enriched.ppk_jabatan = ppk.jabatan;
-        enriched.ppk_email = ppk.email;
-        enriched.ppk_telepon = ppk.telepon;
-        enriched._ppk_completed = true;
-      } else {
-        enriched._ppk_completed = false;
-      }
+      applyPpkMasterEnrichment(enriched, ppkIndex, { nip: item.nip_ppk, nama: item.nama_ppk }, true);
 
       return enriched;
     });
@@ -930,10 +901,7 @@ export const executePencatatanSwakelolaMerge = async (tahun: string, trigger: st
       if (item.kd_satker) satkerMap.set(String(item.kd_satker), item);
     }
 
-    const ppkMap = new Map<string, any>();
-    for (const item of ppkData) {
-      if (item.nip_nama_masked) ppkMap.set(item.nip_nama_masked, item);
-    }
+    const ppkIndex = buildPpkLookupIndex(ppkData);
 
     const anomalies: string[] = [];
     
@@ -971,26 +939,7 @@ export const executePencatatanSwakelolaMerge = async (tahun: string, trigger: st
       }
 
       // 4. Merge: PPK Master
-      const nip = item.nip_ppk || '';
-      const nama = item.nama_ppk || '';
-      let maskedKey = '';
-      if (nip && nama) {
-        maskedKey = `${nip} - ${nama}`;
-      } else {
-        maskedKey = nip || nama || '';
-      }
-
-      const ppk = ppkMap.get(maskedKey);
-      if (ppk) {
-        enriched.ppk_nama_lengkap = ppk.nama_lengkap;
-        enriched.ppk_nip_asli = ppk.nip_asli;
-        enriched.ppk_jabatan = ppk.jabatan;
-        enriched.ppk_email = ppk.email;
-        enriched.ppk_telepon = ppk.telepon;
-        enriched._ppk_completed = true;
-      } else {
-        enriched._ppk_completed = false;
-      }
+      applyPpkMasterEnrichment(enriched, ppkIndex, { nip: item.nip_ppk, nama: item.nama_ppk }, true);
 
       return enriched;
     });
@@ -1094,10 +1043,7 @@ export const executeRupSwakelolaMerge = async (tahun: string, trigger: string = 
       }
     }
 
-    const ppkMap = new Map<string, any>();
-    for (const item of ppkData) {
-      if (item.nip_nama_masked) ppkMap.set(item.nip_nama_masked, item);
-    }
+    const ppkIndex = buildPpkLookupIndex(ppkData);
 
     // Merge each RUP Swakelola record
     const anomalies: string[] = [];
@@ -1116,24 +1062,7 @@ export const executeRupSwakelolaMerge = async (tahun: string, trigger: string = 
       }
 
       // 2. Merge: PPK Master
-      const nip = item.nip_ppk || '';
-      const nama = item.nama_ppk || '';
-      let maskedKey = '';
-      if (nip && nama) {
-        maskedKey = `${nip} - ${nama}`;
-      } else {
-        maskedKey = nip || nama || '';
-      }
-
-      const ppk = ppkMap.get(maskedKey);
-      if (ppk) {
-        enriched.ppk_nama_lengkap = ppk.nama_lengkap;
-        enriched.ppk_nip_asli = ppk.nip_asli;
-        enriched.ppk_jabatan = ppk.jabatan;
-        enriched._ppk_completed = true;
-      } else {
-        enriched._ppk_completed = false;
-      }
+      applyPpkMasterEnrichment(enriched, ppkIndex, { nip: item.nip_ppk, nama: item.nama_ppk });
 
       // 3. Merge: Anggaran Swakelola
       const anggarans = anggaranByRup.get(kdRup);
@@ -1299,10 +1228,7 @@ export const executeEPurchasingMerge = async (tahun: string, trigger: string = '
     }
 
     // Lookup map PPK
-    const ppkMap = new Map<string, any>();
-    for (const item of ppkData) {
-      if (item.nip_nama_masked) ppkMap.set(item.nip_nama_masked, item);
-    }
+    const ppkIndex = buildPpkLookupIndex(ppkData);
 
     const anomalies: string[] = [];
     let rupMatchedCount = 0;
@@ -1324,29 +1250,9 @@ export const executeEPurchasingMerge = async (tahun: string, trigger: string = '
         enriched.rup_status_umumkan = rup.status_umumkan_rup;
         
         // Merge PPK from RUP and PPK Master
-        const nip = rup.nip_ppk || '';
-        const nama = rup.nama_ppk || '';
-        enriched.rup_nama_ppk = nama;
-        enriched.rup_nip_ppk = nip;
-        
-        let maskedKey = '';
-        if (nip && nama) {
-          maskedKey = `${nip} - ${nama}`;
-        } else {
-          maskedKey = nip || nama || '';
-        }
-
-        const ppk = ppkMap.get(maskedKey);
-        if (ppk) {
-          enriched.ppk_nama_lengkap = ppk.nama_lengkap;
-          enriched.ppk_nip_asli = ppk.nip_asli;
-          enriched.ppk_jabatan = ppk.jabatan;
-          enriched.ppk_email = ppk.email;
-          enriched.ppk_telepon = ppk.telepon;
-          enriched._ppk_completed = true;
-        } else {
-          enriched._ppk_completed = false;
-        }
+        enriched.rup_nama_ppk = rup.nama_ppk || '';
+        enriched.rup_nip_ppk = rup.nip_ppk || '';
+        applyPpkMasterEnrichment(enriched, ppkIndex, { nip: rup.nip_ppk, nama: rup.nama_ppk }, true);
 
         enriched._rup_matched = true;
         rupMatchedCount++;
