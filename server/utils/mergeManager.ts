@@ -14,6 +14,7 @@ import { executeRealisasiMasterMerge } from './realisasiMasterMerge';
 
 // ─── In-Memory Cache ────────────────────────────────────────────────────────
 let mergedCache: Record<string, any[]> = {};
+let mergedCacheMtime: Record<string, number> = {};
 let mergeHistoryCache: any[] | null = null;
 
 // Debounce state to prevent rapid re-merges during batch sync
@@ -392,6 +393,7 @@ export const executeMerge = async (tahun: string, trigger: string = 'manual'): P
   // 7. Save to RAM cache
   const cacheKey = `nontender_enriched_${tahun}`;
   mergedCache[cacheKey] = mergedData;
+  mergedCacheMtime[cacheKey] = Date.now();
 
   // 8. Build result log
   const mergeResult = {
@@ -428,15 +430,32 @@ export const executeMerge = async (tahun: string, trigger: string = 'manual'): P
   return mergeResult;
 };
 
-// ─── Get Merged Data (from RAM or file) ─────────────────────────────────────
+// ─── Get Merged Data (from RAM or file with mtime freshness check) ─────────
 export const getMergedData = async (tahun: string): Promise<any[]> => {
   const cacheKey = `nontender_enriched_${tahun}`;
-  if (mergedCache[cacheKey]) return mergedCache[cacheKey];
-
   const filePath = path.resolve(mergedDir, `nontender_enriched_${tahun}.json`);
+
+  if (mergedCache[cacheKey]) {
+    try {
+      const stat = await fs.stat(filePath);
+      const cachedMtime = mergedCacheMtime[cacheKey] || 0;
+      if (stat.mtimeMs <= cachedMtime) {
+        return mergedCache[cacheKey];
+      }
+    } catch {
+      return mergedCache[cacheKey];
+    }
+  }
+
   const data = await readJsonSafe(filePath);
   if (data) {
     mergedCache[cacheKey] = data;
+    try {
+      const stat = await fs.stat(filePath);
+      mergedCacheMtime[cacheKey] = stat.mtimeMs;
+    } catch {
+      mergedCacheMtime[cacheKey] = Date.now();
+    }
     return data;
   }
   return [];
@@ -460,7 +479,20 @@ export const getMergeHistory = async (): Promise<any[]> => {
   return mergeHistoryCache!;
 };
 
-// ─── Debounced Auto-Merge ───────────────────────────────────────────────────
+// ─── Unified Merge Runner & Debounced Auto-Merge ────────────────────────────
+export const runAllMergesForYear = async (tahun: string, trigger: string) => {
+  console.log(`[Auto-Merge] Running all merges (trigger: ${trigger}) for year ${tahun}`);
+  await executeMerge(tahun, trigger);
+  await executeRupPenyediaMerge(tahun, trigger);
+  await executePencatatanNonTenderMerge(tahun, trigger);
+  await executePencatatanSwakelolaMerge(tahun, trigger);
+  await executeRupSwakelolaMerge(tahun, trigger);
+  await executeEPurchasingMerge(tahun, trigger);
+  invalidateRekapPpkCache();
+  await runRekapPpkMerge(tahun, trigger, appendMergeHistory);
+  await executeRealisasiMasterMerge(tahun, trigger);
+};
+
 export const triggerAutoMerge = (tahun: string, trigger: string) => {
   if (mergeDebounceTimers[tahun]) {
     clearTimeout(mergeDebounceTimers[tahun]!);
@@ -468,24 +500,7 @@ export const triggerAutoMerge = (tahun: string, trigger: string) => {
   
   mergeDebounceTimers[tahun] = setTimeout(async () => {
     try {
-      console.log(`[Auto-Merge] Triggered by: ${trigger} for year ${tahun}`);
-      // 1. Merge Non-Tender
-      await executeMerge(tahun, trigger);
-      // 2. Merge RUP Penyedia
-      await executeRupPenyediaMerge(tahun, trigger);
-      // 3. Merge Pencatatan Non-Tender
-      await executePencatatanNonTenderMerge(tahun, trigger);
-      // 4. Merge Pencatatan Swakelola
-      await executePencatatanSwakelolaMerge(tahun, trigger);
-      // 5. Merge RUP Swakelola
-      await executeRupSwakelolaMerge(tahun, trigger);
-      // 6. Merge E-Purchasing
-      await executeEPurchasingMerge(tahun, trigger);
-      // 7. Merge Rekap PPK (invalidate cache terlebih dulu agar membaca file terbaru hasil cron/sync)
-      invalidateRekapPpkCache();
-      await runRekapPpkMerge(tahun, trigger, appendMergeHistory);
-      // 8. Merge Realisasi Master (acuan dashboard/realisasi/table + pengayaan)
-      await executeRealisasiMasterMerge(tahun, trigger);
+      await runAllMergesForYear(tahun, trigger);
     } catch (error) {
       console.error(`[Auto-Merge] Failed for year ${tahun}:`, error);
     } finally {
@@ -1341,6 +1356,7 @@ export const getRekapPpkMergedData = async (tahun: string) => {
 
 export const invalidateMergedCache = () => {
   mergedCache = {};
+  mergedCacheMtime = {};
   mergeHistoryCache = null;
   invalidateRekapPpkCache();
 };

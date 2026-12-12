@@ -5,11 +5,50 @@ import { isMergeSourceEndpoint, triggerAutoMerge } from './mergeManager';
 import { extractAndSavePenyedia } from './penyediaManager';
 import { inaprocFetch } from './inaprocFetch';
 
-// In-memory cache
+// In-memory cache & file modification tracking for cross-process freshness
 const memoryCache: Record<string, any> = {};
+const memoryCacheMtime: Record<string, number> = {};
 
-// Fallback base URL for the API
-const BASE_URL = process.env.INPROC_API;
+const DEFAULT_INAPROC_API = 'https://data.inaproc.id/api/v1';
+
+/**
+ * Safely resolve Nitro runtimeConfig when running inside server, or fall back to process.env in CLI cron mode.
+ */
+const getRuntimeConfigSafe = () => {
+  try {
+    if (typeof useRuntimeConfig === 'function') {
+      return useRuntimeConfig();
+    }
+  } catch {
+    // Fallback outside Nitro request/app context (e.g. CLI scripts/cron.js)
+  }
+  return {
+    apiDataToken: process.env.API_DATA_TOKEN,
+    apiDataKodeKlpd: process.env.API_DATA_KODE_KLPD,
+    apiDataJenis: process.env.API_DATA_JENIS || '1',
+    inprocApi: process.env.INPROC_API || DEFAULT_INAPROC_API,
+    cronSecret: process.env.CRON_SECRET || '',
+    jwtSecret: process.env.JWT_SECRET,
+  };
+};
+
+const getInaprocBaseUrl = (): string => {
+  const cfg = getRuntimeConfigSafe();
+  return (cfg.inprocApi || process.env.INPROC_API || DEFAULT_INAPROC_API).replace(/\/+$/, '');
+};
+
+const makeHttpError = (statusCode: number, statusMessage: string) => {
+  try {
+    if (typeof createError === 'function') {
+      return createError({ statusCode, statusMessage });
+    }
+  } catch {
+    // Fallback outside Nitro
+  }
+  const err = new Error(statusMessage) as Error & { statusCode?: number };
+  err.statusCode = statusCode;
+  return err;
+};
 
 // ─── Retry & Timeout Configuration ───────────────────────────────────────────
 const FETCH_TIMEOUT_MS = 30_000;   // 30 detik timeout per request
@@ -94,14 +133,21 @@ const fetchWithRetry = async (url: string, options: any = {}, context: string = 
 /**
  * Synchronize data from external API to local file and memory cache
  */
-export const syncEndpointData = async (group: string, endpoint: string, tahun: string, extraParams: any = {}) => {
+export const syncEndpointData = async (
+  group: string,
+  endpoint: string,
+  tahun: string,
+  extraParams: any = {},
+  options: { skipAutoMerge?: boolean } = {}
+) => {
   // Khusus grup dashboard profil-precomputed, alihkan ke syncDashboardPrecomputed
   if (group === 'dashboard' && endpoint === 'profil-precomputed') {
     const res = await syncDashboardPrecomputed(tahun);
     return [{ success: true, count: res.count }];
   }
 
-  const config = useRuntimeConfig();
+  const config = getRuntimeConfigSafe();
+  const baseUrl = getInaprocBaseUrl();
   const token = config.apiDataToken;
   const kodeKlpd = config.apiDataKodeKlpd || 'K22';
   const apiJenis = config.apiDataJenis || '1';
@@ -143,12 +189,12 @@ export const syncEndpointData = async (group: string, endpoint: string, tahun: s
       if (cursor) requestParams.cursor = cursor;
       
       const queryString = new URLSearchParams(requestParams).toString();
-      const targetUrl = `${BASE_URL}/${group}/${endpoint}?${queryString}`;
+      const targetUrl = `${baseUrl}/${group}/${endpoint}?${queryString}`;
       
       console.log(`[${new Date().toLocaleString('id-ID')}] [Backend API Hit] (Page ${pageCount}) Menghubungi: ${targetUrl}`);
 
       const response: any = await fetchWithRetry(`/${group}/${endpoint}`, {
-        baseURL: BASE_URL,
+        baseURL: baseUrl,
         headers: {
           'Authorization': `Bearer ${token}`,
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -246,12 +292,18 @@ export const syncEndpointData = async (group: string, endpoint: string, tahun: s
       console.warn(`[${new Date().toLocaleString('id-ID')}] Could not write cache to file in production:`, fsError);
     }
 
-    // Save to memory cache
+    // Save to memory cache with disk mtime tracking
     const cacheKey = `${group}_${endpoint}_${tahun}`;
     memoryCache[cacheKey] = allData;
+    try {
+      const stat = await fs.stat(filePath);
+      memoryCacheMtime[cacheKey] = stat.mtimeMs;
+    } catch {
+      memoryCacheMtime[cacheKey] = Date.now();
+    }
 
     // ── Auto-merge: trigger if this endpoint is a merge source ──
-    if (isMergeSourceEndpoint(group, endpoint)) {
+    if (!options.skipAutoMerge && isMergeSourceEndpoint(group, endpoint)) {
       triggerAutoMerge(tahun, `auto_sync:${group}/${endpoint}`);
     }
 
@@ -287,29 +339,44 @@ export const getEndpointData = async (group: string, endpoint: string, tahun: st
   const filePath = path.resolve(dirPath, `${endpoint}_${tahun}.json`);
   
   if (!forceRefresh) {
-    // 1. Cek RAM (In-Memory Cache)
+    // 1. Cek RAM (In-Memory Cache) dengan validasi mtimeMs file di disk
     if (memoryCache[cacheKey]) {
-      console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - RAM] ${cacheKey}`);
-      return memoryCache[cacheKey];
+      try {
+        const stat = await fs.stat(filePath);
+        const cachedMtime = memoryCacheMtime[cacheKey] || 0;
+        if (stat.mtimeMs <= cachedMtime) {
+          console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - RAM] ${cacheKey}`);
+          return memoryCache[cacheKey];
+        }
+        console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Stale] ${cacheKey} - File di disk lebih baru, memuat ulang...`);
+      } catch {
+        console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - RAM] ${cacheKey}`);
+        return memoryCache[cacheKey];
+      }
     }
 
     // 2. Cek File JSON
     try {
-      const fileData = await fs.readFile(filePath, 'utf-8');
+      const [fileData, stat] = await Promise.all([
+        fs.readFile(filePath, 'utf-8'),
+        fs.stat(filePath)
+      ]);
       const parsedData = JSON.parse(fileData);
       
       // Populate RAM cache for future requests
-      memoryCache[cacheKey] = parsedData; 
+      memoryCache[cacheKey] = parsedData;
+      memoryCacheMtime[cacheKey] = stat.mtimeMs;
       console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - File] ${cacheKey}`);
       
       return parsedData;
     } catch (error: any) {
       if (group === 'dashboard' && endpoint === 'profil-precomputed') {
         try {
-          const fallbackData = await getDashboardPrecomputed(tahun, useRuntimeConfig().apiDataKodeKlpd || 'K22');
+          const fallbackData = await getDashboardPrecomputed(tahun, getRuntimeConfigSafe().apiDataKodeKlpd || 'K22');
           if (fallbackData) {
             const arr = Array.isArray(fallbackData) ? fallbackData : [fallbackData];
             memoryCache[cacheKey] = arr;
+            memoryCacheMtime[cacheKey] = Date.now();
             return arr;
           }
         } catch (_) {}
@@ -357,31 +424,41 @@ const getPrecomputedFilePath = (dirPath: string, tahun: string, instansi: string
  */
 export const getDashboardPrecomputed = async (tahun: string, instansi: string, jenis?: string, view?: string, eselon?: string, satker?: string) => {
   const cacheKey = `dashboard_precomputed_${tahun}_${instansi}_${jenis}_${view}_${eselon}_${satker}`;
+  const dirPath = getDataDir();
+  const filePath = getPrecomputedFilePath(dirPath, tahun, instansi, satker);
+  const activeFilePath = async () => {
+    try {
+      return { path: filePath, stat: await fs.stat(filePath) };
+    } catch (err: any) {
+      if (satker && err.code === 'ENOENT') {
+        const fallbackPath = path.resolve(dirPath, `dashboard_precomputed_${tahun}_${instansi}.json`);
+        return { path: fallbackPath, stat: await fs.stat(fallbackPath) };
+      }
+      throw err;
+    }
+  };
   
   if (memoryCache[cacheKey]) {
-    console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - RAM] Dashboard Precomputed ${tahun} ${instansi}`);
-    return memoryCache[cacheKey];
+    try {
+      const { stat } = await activeFilePath();
+      const cachedMtime = memoryCacheMtime[cacheKey] || 0;
+      if (stat.mtimeMs <= cachedMtime) {
+        console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - RAM] Dashboard Precomputed ${tahun} ${instansi}`);
+        return memoryCache[cacheKey];
+      }
+    } catch {
+      console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - RAM] Dashboard Precomputed ${tahun} ${instansi}`);
+      return memoryCache[cacheKey];
+    }
   }
 
-  const dirPath = path.resolve(process.cwd(), 'server/data');
-  const filePath = getPrecomputedFilePath(dirPath, tahun, instansi, satker);
-
   try {
-    let fileData: string;
-    try {
-      fileData = await fs.readFile(filePath, 'utf-8');
-    } catch (readErr: any) {
-      if (satker && readErr.code === 'ENOENT') {
-        // Fallback jika file per satker belum dibuat, gunakan file agregat instansi
-        const fallbackPath = path.resolve(dirPath, `dashboard_precomputed_${tahun}_${instansi}.json`);
-        fileData = await fs.readFile(fallbackPath, 'utf-8');
-      } else {
-        throw readErr;
-      }
-    }
+    const resolved = await activeFilePath();
+    const fileData = await fs.readFile(resolved.path, 'utf-8');
     const parsedData = JSON.parse(fileData);
     
     memoryCache[cacheKey] = parsedData;
+    memoryCacheMtime[cacheKey] = resolved.stat.mtimeMs;
     console.log(`[${new Date().toLocaleString('id-ID')}] [Cache Hit - File] Dashboard Precomputed`);
     return parsedData;
   } catch (error: any) {
@@ -393,10 +470,11 @@ export const getDashboardPrecomputed = async (tahun: string, instansi: string, j
   // Fetch from API
   console.log(`[${new Date().toLocaleString('id-ID')}] Fetching dashboard precomputed data for ${tahun} - ${instansi}...`);
   try {
-    const config = useRuntimeConfig();
+    const config = getRuntimeConfigSafe();
     const token = config.apiDataToken;
+    const baseUrl = getInaprocBaseUrl();
 
-    const response: any = await fetchWithRetry('https://data.inaproc.id/api/v1/dashboard/profil/precomputed', {
+    const response: any = await fetchWithRetry(`${baseUrl}/dashboard/profil/precomputed`, {
       params: { tahun, instansi, jenis: jenis || config.apiDataJenis || '1', view, eselon, satker },
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -411,6 +489,8 @@ export const getDashboardPrecomputed = async (tahun: string, instansi: string, j
     try {
       await fs.mkdir(dirPath, { recursive: true });
       await fs.writeFile(filePath, JSON.stringify(response, null, 2), 'utf-8');
+      const stat = await fs.stat(filePath);
+      memoryCacheMtime[cacheKey] = stat.mtimeMs;
     } catch (fsError) {
       console.warn(`[${new Date().toLocaleString('id-ID')}] Could not write dashboard cache to file in production:`, fsError);
     }
@@ -419,7 +499,7 @@ export const getDashboardPrecomputed = async (tahun: string, instansi: string, j
     return response;
   } catch (error: any) {
     console.error(`[${new Date().toLocaleString('id-ID')}] Error fetching dashboard precomputed:`, error);
-    throw createError({ statusCode: 500, statusMessage: `Failed to fetch dashboard data: ${error.message || 'Unknown error'}` });
+    throw makeHttpError(500, `Failed to fetch dashboard data: ${error.message || 'Unknown error'}`);
   }
 };
 
@@ -427,11 +507,12 @@ export const getDashboardPrecomputed = async (tahun: string, instansi: string, j
  * Synchronize dashboard precomputed data from API and update file & RAM cache (called by cron)
  */
 export const syncDashboardPrecomputed = async (tahun: string, instansiParam?: string) => {
-  const config = useRuntimeConfig();
+  const config = getRuntimeConfigSafe();
+  const baseUrl = getInaprocBaseUrl();
   const token = config.apiDataToken;
   const instansi = instansiParam || config.apiDataKodeKlpd || 'K22';
   const jenis = config.apiDataJenis || '1';
-  const dirPath = path.resolve(process.cwd(), 'server/data');
+  const dirPath = getDataDir();
 
   console.log(`[${new Date().toLocaleString('id-ID')}] [Dashboard Sync] Memulai sinkronisasi precomputed data untuk ${tahun} - ${instansi}...`);
   await fs.mkdir(dirPath, { recursive: true });
@@ -455,13 +536,15 @@ export const syncDashboardPrecomputed = async (tahun: string, instansiParam?: st
   for (const key of Object.keys(memoryCache)) {
     if (key.startsWith(`dashboard_precomputed_${tahun}_${instansi}`)) {
       delete memoryCache[key];
+      delete memoryCacheMtime[key];
     }
   }
 
   let successCount = 0;
+  let lastTargetError: Error | null = null;
   for (const target of targets) {
     try {
-      const response: any = await fetchWithRetry('https://data.inaproc.id/api/v1/dashboard/profil/precomputed', {
+      const response: any = await fetchWithRetry(`${baseUrl}/dashboard/profil/precomputed`, {
         params: target.params,
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -475,15 +558,17 @@ export const syncDashboardPrecomputed = async (tahun: string, instansiParam?: st
 
       await fs.writeFile(target.filePath, JSON.stringify(response, null, 2), 'utf-8');
       memoryCache[target.cacheKeyPrefix] = response;
+      memoryCacheMtime[target.cacheKeyPrefix] = Date.now();
       successCount++;
       console.log(`[${new Date().toLocaleString('id-ID')}] [Dashboard Sync] Berhasil memperbarui ${path.basename(target.filePath)}`);
     } catch (err: any) {
+      lastTargetError = err;
       console.error(`[${new Date().toLocaleString('id-ID')}] [Dashboard Sync] Gagal memperbarui ${path.basename(target.filePath)}:`, err.message || err);
     }
   }
 
   if (successCount === 0) {
-    throw new Error(`Gagal menyinkronkan data dashboard precomputed untuk tahun ${tahun}`);
+    throw new Error(`Gagal menyinkronkan data dashboard precomputed untuk tahun ${tahun}${lastTargetError?.message ? `: ${lastTargetError.message}` : ''}`);
   }
 
   return { success: true, count: successCount };

@@ -243,6 +243,57 @@
                 </span>
               </div>
             </div>
+
+            <!-- Status Eksekusi Cron Real-time -->
+            <div class="mb-5 p-3 rounded-xl bg-[color:hsl(var(--maz-foreground)_/_3%)] border border-[color:hsl(var(--maz-border))] text-xs space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold text-[color:hsl(var(--maz-foreground))]">Status Eksekusi</span>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                  :class="{
+                    'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300': maintenanceMode,
+                    'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 animate-pulse': !maintenanceMode && cronStatus.isRunning,
+                    'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400': !maintenanceMode && !cronStatus.isRunning && isMainCronEnabled,
+                    'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': !maintenanceMode && !cronStatus.isRunning && !isMainCronEnabled
+                  }"
+                >
+                  {{
+                    maintenanceMode
+                      ? 'Maintenance (Diblokir)'
+                      : cronStatus.isRunning
+                        ? 'Sedang Sinkronisasi...'
+                        : isMainCronEnabled
+                          ? 'Aktif (Siap)'
+                          : 'Nonaktif'
+                  }}
+                </span>
+              </div>
+              <div class="flex items-center justify-between text-[11px] text-[color:hsl(var(--maz-muted))]">
+                <span>Jadwal Berikutnya:</span>
+                <span class="font-medium text-[color:hsl(var(--maz-foreground))]">{{ nextRunAt ? formatDate(nextRunAt) : '-' }}</span>
+              </div>
+              <div class="flex items-center justify-between text-[11px] text-[color:hsl(var(--maz-muted))]">
+                <span>Terakhir Dijalankan:</span>
+                <span class="font-medium text-[color:hsl(var(--maz-foreground))]">{{ formatDate(cronStatus.lastAttemptAt) }}</span>
+              </div>
+              <div v-if="cronStatus.lastTriggerSource" class="flex items-center justify-between text-[11px] text-[color:hsl(var(--maz-muted))]">
+                <span>Sumber Trigger:</span>
+                <span class="font-mono bg-[color:hsl(var(--maz-foreground)_/_6%)] px-1.5 py-0.5 rounded text-[color:hsl(var(--maz-foreground))]">
+                  {{ cronStatus.lastTriggerSource }}
+                </span>
+              </div>
+              <div v-if="cronStatus.lastSummary" class="flex items-center justify-between text-[11px] text-[color:hsl(var(--maz-muted))]">
+                <span>Ringkasan Terakhir:</span>
+                <span>
+                  <strong class="text-green-600">{{ cronStatus.lastSummary.successCount }} sukses</strong>
+                  <span v-if="cronStatus.lastSummary.errorCount > 0" class="text-red-500"> · {{ cronStatus.lastSummary.errorCount }} gagal</span>
+                  <span class="text-[color:hsl(var(--maz-muted))]"> ({{ Math.round(cronStatus.lastSummary.durationMs / 1000) }}d)</span>
+                </span>
+              </div>
+              <div v-if="cronStatus.lastError" class="mt-1.5 p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-[11px] text-red-700 dark:text-red-300 break-words">
+                <strong>Error terakhir:</strong> {{ cronStatus.lastError }}
+              </div>
+            </div>
           </div>
           
           <div>
@@ -252,6 +303,43 @@
             
             <div v-if="saveMessage" class="mt-4 p-3 rounded-lg text-sm bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 border border-green-200 dark:border-green-800">
               {{ saveMessage }}
+            </div>
+
+            <!-- Panduan Hostinger Cloud Hosting Cron -->
+            <div class="mt-5 pt-4 border-t border-[color:hsl(var(--maz-border))] text-xs">
+              <div class="font-semibold text-[color:hsl(var(--maz-foreground))] mb-1.5 flex items-center gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[color:hsl(var(--maz-primary))]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2" />
+                </svg>
+                Cron Job Hostinger hPanel
+              </div>
+              <p class="text-[11px] text-[color:hsl(var(--maz-muted))] leading-relaxed mb-2">
+                Pada Cloud Hosting Node.js App, worker dapat tidur saat idle. Di menu <strong>hPanel → Cron Jobs</strong> pilih tipe <strong>Node.js</strong>, isi perintah <code class="bg-[color:hsl(var(--maz-foreground)_/_8%)] px-1 py-0.5 rounded">scripts/cron.js</code>, dan pilih jadwal <strong>Setiap 15 menit (<code class="font-mono">*/15 * * * *</code>)</strong>.
+              </p>
+              <div v-if="webhookInfo.token" class="space-y-1.5">
+                <div class="flex items-center justify-between text-[11px] text-[color:hsl(var(--maz-muted))]">
+                  <span>Alternatif Webhook HTTP (Kustom):</span>
+                  <button
+                    v-if="webhookInfo.source !== 'env'"
+                    @click="regenerateToken"
+                    :disabled="regeneratingToken"
+                    class="text-[color:hsl(var(--maz-primary))] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {{ regeneratingToken ? 'Mereset...' : 'Reset Token' }}
+                  </button>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    readonly
+                    :value="webhookTickUrl"
+                    class="flex-1 min-w-0 text-[11px] font-mono px-2 py-1.5 rounded-lg border border-[color:hsl(var(--maz-border))] bg-[color:hsl(var(--maz-foreground)_/_4%)] text-[color:hsl(var(--maz-foreground))]"
+                  />
+                  <MazBtn @click="copyWebhookUrl" size="xs" color="secondary" outline>
+                    {{ copiedWebhook ? 'Tersalin' : 'Salin' }}
+                  </MazBtn>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -322,6 +410,7 @@
                 <tr>
                   <th scope="col" class="px-6 py-4 font-semibold border-b border-[color:hsl(var(--maz-border))]">Grup</th>
                   <th scope="col" class="px-6 py-4 font-semibold border-b border-[color:hsl(var(--maz-border))]">Endpoint</th>
+                  <th scope="col" class="px-6 py-4 font-semibold border-b border-[color:hsl(var(--maz-border))] text-center">Tahun</th>
                   <th scope="col" class="px-6 py-4 font-semibold border-b border-[color:hsl(var(--maz-border))] text-center">Hasil Data</th>
                   <th scope="col" class="px-6 py-4 font-semibold border-b border-[color:hsl(var(--maz-border))]">Terakhir Sinkronisasi</th>
                   <th scope="col" class="px-6 py-4 font-semibold border-b border-[color:hsl(var(--maz-border))]">Status</th>
@@ -329,20 +418,21 @@
               </thead>
               <tbody>
                 <tr v-if="logs.length === 0">
-                  <td colspan="5" class="px-6 py-8 text-center text-[color:hsl(var(--maz-muted))]">Belum ada aktivitas sinkronisasi tercatat.</td>
+                  <td colspan="6" class="px-6 py-8 text-center text-[color:hsl(var(--maz-muted))]">Belum ada aktivitas sinkronisasi tercatat.</td>
                 </tr>
                 <tr 
                   v-for="(log, index) in logs" 
-                  :key="index"
+                  :key="`${log.group}-${log.endpoint}-${log.year}-${index}`"
                   class="border-b border-[color:hsl(var(--maz-border))] hover:bg-[color:hsl(var(--maz-foreground)_/_3%)] transition-colors"
                 >
                   <td class="px-6 py-4 font-medium uppercase text-[color:hsl(var(--maz-primary))]">{{ log.group }}</td>
                   <td class="px-6 py-4 font-mono text-xs">{{ log.endpoint }}</td>
+                  <td class="px-6 py-4 text-center font-mono text-xs">{{ log.year || '-' }}</td>
                   <td class="px-6 py-4 text-center font-bold">{{ log.count }}</td>
                   <td class="px-6 py-4 whitespace-nowrap">{{ formatDate(log.lastUpdated) }}</td>
                   <td class="px-6 py-4">
                     <span 
-                      class="px-2.5 py-1 text-xs font-semibold rounded-full border border-transparent"
+                      class="px-2.5 py-1 text-xs font-semibold rounded-full border border-transparent inline-block"
                       :class="{
                         'bg-[color:hsl(var(--maz-success)_/_15%)] text-[color:hsl(var(--maz-success)_/_100%)] dark:bg-[color:hsl(var(--maz-success)_/_20%)]': log.status && log.status.includes('Success'),
                         'bg-[color:hsl(var(--maz-destructive)_/_15%)] text-[color:hsl(var(--maz-destructive)_/_100%)] dark:bg-[color:hsl(var(--maz-destructive)_/_20%)]': !log.status || !log.status.includes('Success')
@@ -350,6 +440,9 @@
                     >
                       {{ log.status }}
                     </span>
+                    <div v-if="log.errorMessage" class="text-[11px] text-red-600 dark:text-red-400 mt-1 max-w-xs break-words">
+                      {{ log.errorMessage }}
+                    </div>
                   </td>
                 </tr>
               </tbody>
@@ -389,7 +482,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 
 const loading = ref(true);
 const syncLoading = ref(false);
@@ -399,6 +492,28 @@ const isMainCronEnabled = ref(true);
 
 const cronSchedule = ref('0 6,12 * * *');
 const logs = ref([]);
+const cronStatus = ref({
+  isRunning: false,
+  startedAt: null,
+  lastAttemptAt: null,
+  lastSuccessAt: null,
+  lastTriggerSource: null,
+  lastSummary: null,
+  lastError: null
+});
+const nextRunAt = ref(null);
+const maintenanceMode = ref(false);
+const webhookInfo = ref({ token: '', source: 'config' });
+const regeneratingToken = ref(false);
+const copiedWebhook = ref(false);
+let statusPollTimer = null;
+let wasRunning = false;
+
+const webhookTickUrl = computed(() => {
+  if (!webhookInfo.value.token) return '';
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/api/cron/tick?token=${webhookInfo.value.token}`;
+});
 
 // ─── Cron Schedule Presets & State ──────────────────────────────────────────
 const scheduleMode = ref('twice_daily'); // 'twice_daily' | 'once_daily' | 'interval' | 'custom'
@@ -679,6 +794,20 @@ const fetchStats = async () => {
   }
 };
 
+const startStatusPolling = () => {
+  if (statusPollTimer) return;
+  statusPollTimer = setInterval(() => {
+    fetchCronInfo();
+  }, 5000);
+};
+
+const stopStatusPolling = () => {
+  if (statusPollTimer) {
+    clearInterval(statusPollTimer);
+    statusPollTimer = null;
+  }
+};
+
 const fetchCronInfo = async () => {
   try {
     const res = await $fetch('/api/admin/cron');
@@ -688,6 +817,24 @@ const fetchCronInfo = async () => {
         parseScheduleToUi(res.data.config.schedule);
       }
       isMainCronEnabled.value = res.data.config?.enableMainCron !== false;
+      if (res.data.status) {
+        cronStatus.value = res.data.status;
+        if (res.data.status.isRunning) {
+          wasRunning = true;
+          startStatusPolling();
+        } else {
+          stopStatusPolling();
+          if (wasRunning) {
+            wasRunning = false;
+            fetchStats();
+          }
+        }
+      }
+      nextRunAt.value = res.data.nextRunAt || null;
+      maintenanceMode.value = Boolean(res.data.maintenanceMode);
+      if (res.data.webhook) {
+        webhookInfo.value = res.data.webhook;
+      }
       if (res.data.logs) {
         // Urutkan dari yang terbaru
         logs.value = res.data.logs.sort((a, b) => new Date(b.lastUpdated) - new Date(a.lastUpdated));
@@ -695,6 +842,35 @@ const fetchCronInfo = async () => {
     }
   } catch (error) {
     console.error('Failed to load cron config', error);
+  }
+};
+
+const copyWebhookUrl = async () => {
+  if (!webhookTickUrl.value) return;
+  try {
+    await navigator.clipboard.writeText(webhookTickUrl.value);
+    copiedWebhook.value = true;
+    setTimeout(() => { copiedWebhook.value = false; }, 2000);
+  } catch {
+    alert('Gagal menyalin URL ke clipboard');
+  }
+};
+
+const regenerateToken = async () => {
+  if (!confirm('Reset token webhook cron? URL lama tidak akan berlaku lagi.')) return;
+  regeneratingToken.value = true;
+  try {
+    const res = await $fetch('/api/admin/cron-token', { method: 'POST' });
+    if (res.success && res.data) {
+      webhookInfo.value = res.data;
+      alert(res.message);
+    } else {
+      alert('Gagal: ' + res.message);
+    }
+  } catch {
+    alert('Terjadi kesalahan saat mereset token cron');
+  } finally {
+    regeneratingToken.value = false;
   }
 };
 
@@ -708,6 +884,7 @@ const toggleMainCron = async () => {
     });
     if (res.success) {
       saveMessage.value = 'Status cron berhasil diubah';
+      await fetchCronInfo();
       setTimeout(() => { saveMessage.value = '' }, 3000);
     } else {
       alert('Gagal: ' + res.message);
@@ -734,6 +911,7 @@ const saveCron = async () => {
     if (res.success) {
       cronSchedule.value = finalSchedule;
       saveMessage.value = res.message;
+      await fetchCronInfo();
       setTimeout(() => { saveMessage.value = '' }, 3000);
     } else {
       alert('Gagal: ' + res.message);
@@ -755,8 +933,10 @@ const syncAllEndpoints = async () => {
     const res = await $fetch('/api/admin/cron-sync', { method: 'POST' });
     if (res.success) {
       alert('Berhasil: ' + res.message);
-      // Wait a bit and refresh logs
-      setTimeout(fetchCronInfo, 2000);
+      // Wait a bit and refresh logs + start polling
+      setTimeout(fetchCronInfo, 1000);
+    } else {
+      alert('Gagal: ' + res.message);
     }
   } catch (error) {
     alert('Terjadi kesalahan saat memicu sinkronisasi');
@@ -790,6 +970,10 @@ const formatBytes = (bytes, decimals = 2) => {
 onMounted(() => {
   fetchStats();
   fetchEndpointsConfig();
+});
+
+onUnmounted(() => {
+  stopStatusPolling();
 });
 
 </script>

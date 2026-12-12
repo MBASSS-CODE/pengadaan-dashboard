@@ -22,6 +22,8 @@ export default defineEventHandler((event) => {
   const publicApiPaths = [
     '/api/auth/login',
     '/api/auth/logout',
+    '/api/cron/tick',
+    '/api/cron/sync',
     '/api/dashboard',
     '/api/summary-table/epurchasing-public',
     '/api/summary-table/epurchasing-analytics-summary-public',

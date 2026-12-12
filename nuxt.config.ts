@@ -35,6 +35,8 @@ export default defineNuxtConfig({
     apiDataToken: process.env.API_DATA_TOKEN,
     apiDataKodeKlpd: process.env.API_DATA_KODE_KLPD,
     apiDataJenis: process.env.API_DATA_JENIS || '1',
+    inprocApi: process.env.INPROC_API || 'https://data.inaproc.id/api/v1',
+    cronSecret: process.env.CRON_SECRET || '',
     jwtSecret: process.env.JWT_SECRET,
     public: {
       namaInstansi: process.env.NUXT_PUBLIC_NAMA_INSTANSI || 'Kementerian Pendayagunaan Aparatur Negara dan Reformasi Birokrasi',
