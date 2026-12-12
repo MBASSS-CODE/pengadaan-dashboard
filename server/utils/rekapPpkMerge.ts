@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
+import { getDataDir } from './dataDir';
 import { loadPpkMaster } from './ppkManager';
 import { loadPenyediaMaster } from './penyediaManager';
 import {
@@ -9,7 +10,7 @@ import {
   matchesMaskedName
 } from './ppkMatcher';
 
-const dataDir = path.resolve(process.cwd(), 'server/data');
+const dataDir = getDataDir();
 const mergedDir = path.resolve(dataDir, 'merged');
 
 export const REKAP_PPK_SCHEMA_VERSION = 2;

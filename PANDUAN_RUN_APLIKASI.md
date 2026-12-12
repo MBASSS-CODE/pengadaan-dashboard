@@ -138,7 +138,15 @@ Konfigurasi tunnel lokal **tidak akan memengaruhi server Hostinger** karena:
    ```powershell
    git push origin <branch-deploy>
    ```
-3. Hostinger akan otomatis menjalankan `npm install`, `npm run build`, dan me-restart aplikasi. *(Pastikan folder `server/data/` memiliki izin tulis agar cron sync dan merge dapat menyimpan file JSON.)*
+3. Hostinger akan otomatis menjalankan `npm install`, `npm run build` (termasuk membuat bundle `.output/cron-runner.mjs`), dan me-restart aplikasi. *(Pastikan folder `server/data/` memiliki izin tulis agar cron sync dan merge dapat menyimpan file JSON.)*
+
+### Setup Cron Job Otomatis di Hostinger hPanel (Wajib untuk Cloud Hosting)
+Pada layanan Node.js Web App Cloud Hosting Hostinger, proses aplikasi dapat tertidur saat tidak ada traffic sehingga timer `node-cron` di dalam aplikasi tidak berjalan. Agar jadwal sinkronisasi di `/admin/system` berjalan tepat waktu:
+1. Buka **hPanel Hostinger → Advanced → Cron Jobs → Buat Cron Job Baru**.
+2. Pilih tipe **Node.js**.
+3. Pastikan kolom perintah berisi **`scripts/cron.js`** (otomatis dipanggil dengan `--env-file` oleh Hostinger).
+4. Pada **Pilihan Umum**, pilih **Setiap 15 menit** (atau Menit `*/15`, Jam/Hari/Bulan/Hari Kerja `*`), lalu klik **Simpan**.
+   - Script `scripts/cron.js` akan otomatis membaca jadwal WIB dan toggle aktif/mati yang Anda atur di halaman **Admin → Sistem & Cache** (`/admin/system`), memproses antrean penyedia setiap 15 menit, dan otomatis dilewati jika `NUXT_PUBLIC_MAINTENANCE_MODE=true`.
 
 Untuk menguji hasil build production di komputer lokal sebelum push:
 ```powershell

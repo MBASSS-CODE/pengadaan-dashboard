@@ -6,7 +6,7 @@
     "node": "^20.0.0 || ^22.0.0"
   },
   "scripts": {
-    "build": "nuxt build",
+    "build": "nuxt build && node scripts/build-cron.mjs",
     "dev": "nuxt dev",
     "demo": "cross-env USE_DEMO_DATA=true nuxt dev",
     "generate": "nuxt generate",

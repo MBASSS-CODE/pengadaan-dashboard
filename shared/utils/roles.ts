@@ -110,6 +110,7 @@ export const isDeveloperOnlyApi = (pathname: string, method: string = 'GET'): bo
   if (
     normalized === '/api/admin/system-stats' ||
     normalized === '/api/admin/cron-sync' ||
+    normalized === '/api/admin/cron-token' ||
     normalized === '/api/admin/data-backup' ||
     normalized === '/api/admin/data-import' ||
     normalized === '/api/admin/endpoints-config'
